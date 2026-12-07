@@ -62,7 +62,7 @@
              Iterator iterator = this.networkManagers.iterator();
  
              while (iterator.hasNext())
-@@ -197,6 +213,9 @@
+@@ -197,10 +213,23 @@
                  }
              }
          }
@@ -72,3 +72,17 @@
      }
  
      public MinecraftServer func_151267_d()
+     {
+         return this.mcServer;
+     }
++
++    // Crucible start - ProtocolLib finds the connection list through the static accessor javac 8 generated for the
++    // inner classes above: whatever its name, a static method taking a NetworkSystem and returning a List. Java 11+
++    // classes reach their nestmates' private fields directly and get no such accessor, so provide it. It must return
++    // the field itself: ProtocolLib tells it apart from the endpoint list by identity and wraps the other one.
++    static List getNetworkManagers(NetworkSystem networkSystem)
++    {
++        return networkSystem.networkManagers;
++    }
++    // Crucible end
+ }
