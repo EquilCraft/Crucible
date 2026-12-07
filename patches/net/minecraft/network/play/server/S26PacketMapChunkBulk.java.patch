@@ -1,7 +1,29 @@
 --- ../src-base/minecraft/net/minecraft/network/play/server/S26PacketMapChunkBulk.java
 +++ ../src-work/minecraft/net/minecraft/network/play/server/S26PacketMapChunkBulk.java
-@@ -24,10 +24,18 @@
-     private byte[][] field_149260_f;
+@@ -4,7 +4,6 @@
+ import cpw.mods.fml.relauncher.SideOnly;
+ import java.io.IOException;
+ import java.util.List;
+-import java.util.concurrent.Semaphore;
+ import java.util.zip.DataFormatException;
+ import java.util.zip.Deflater;
+ import java.util.zip.Inflater;
+@@ -14,6 +13,8 @@
+ import net.minecraft.network.play.INetHandlerPlayClient;
+ import net.minecraft.world.chunk.Chunk;
+ 
++import io.github.crucible.CrucibleConfigs;
++
+ public class S26PacketMapChunkBulk extends Packet
+ {
+     private int[] field_149266_a;
+@@ -21,13 +22,23 @@
+     private int[] field_149265_c;
+     private int[] field_149262_d;
+     private byte[] field_149263_e;
+-    private byte[][] field_149260_f;
++    private byte[][] field_149260_f; // Crucible - the server fills it only when a mixin may read it
++    private int[] chunkDataLengths;
      private int field_149261_g;
      private boolean field_149267_h;
 -    private static byte[] field_149268_i = new byte[0];
@@ -15,89 +37,174 @@
 +        @Override
 +        protected Deflater initialValue()
 +        {
-+            // Don't use higher compression level, slows things down too much
-+            return new Deflater(4); // Spigot 6 -> 4
++            // Crucible - read once per thread: the level is a restart-time decision, not a per
++            // packet one, and reapplying it on a pooled deflater costs a wasted deflate() call
++            return new Deflater(clampCompressionLevel(CrucibleConfigs.configs.crucible_optimization_chunkCompressionLevel));
 +        }
 +    };
 +    // CraftBukkit end
  
      public S26PacketMapChunkBulk() {}
  
-@@ -46,6 +54,15 @@
-         {
-             Chunk chunk = (Chunk)p_i45197_1_.get(k);
-             S21PacketChunkData.Extracted extracted = S21PacketChunkData.func_149269_a(chunk, true, 65535);
-+
-+            if (field_149268_i.length < j + extracted.field_150282_a.length)
+@@ -38,50 +49,117 @@
+         this.field_149264_b = new int[i];
+         this.field_149265_c = new int[i];
+         this.field_149262_d = new int[i];
+-        this.field_149260_f = new byte[i][];
++        this.chunkDataLengths = new int[i];
+         this.field_149267_h = !p_i45197_1_.isEmpty() && !((Chunk)p_i45197_1_.get(0)).worldObj.provider.hasNoSky;
+-        int j = 0;
++        // Crucible start - id-extending mods hook S21PacketChunkData.func_149269_a to send their own
++        // block storage, and may replace writePacketData with one that reads the per chunk arrays.
++        // So with one mixed in, each chunk is copied through that method and its array is kept.
++        // Otherwise measure every chunk first so the raw buffer is allocated once, at its exact
++        // size, and each chunk is copied straight into it.
++        if (S21PacketChunkData.chunkDataMixedIn())
++        {
++            byte[][] parts = new byte[i][];
++            this.field_149260_f = parts;
++            int total = 0;
+ 
++            for (int k = 0; k < i; ++k)
 +            {
-+                byte[] abyte = new byte[j + extracted.field_150282_a.length];
-+                System.arraycopy(field_149268_i, 0, abyte, 0, field_149268_i.length);
-+                field_149268_i = abyte;
++                Chunk chunk = (Chunk)p_i45197_1_.get(k);
++                S21PacketChunkData.Extracted extracted = S21PacketChunkData.func_149269_a(chunk, true, 65535);
++                parts[k] = extracted.field_150282_a;
++                total += parts[k].length;
++                this.field_149266_a[k] = chunk.xPosition;
++                this.field_149264_b[k] = chunk.zPosition;
++                this.field_149265_c[k] = extracted.field_150280_b;
++                this.field_149262_d[k] = extracted.field_150281_c;
++                this.chunkDataLengths[k] = parts[k].length;
 +            }
 +
-+            System.arraycopy(extracted.field_150282_a, 0, field_149268_i, j, extracted.field_150282_a.length);
-             j += extracted.field_150282_a.length;
++            this.field_149268_i = new byte[total];
++            int j = 0;
++
++            for (int k = 0; k < i; ++k)
++            {
++                System.arraycopy(parts[k], 0, this.field_149268_i, j, parts[k].length);
++                j += parts[k].length;
++            }
++
++            return;
++        }
++
++        S21PacketChunkData.ChunkDataLayout[] layouts = new S21PacketChunkData.ChunkDataLayout[i];
++        int total = 0;
++
+         for (int k = 0; k < i; ++k)
+         {
+             Chunk chunk = (Chunk)p_i45197_1_.get(k);
+-            S21PacketChunkData.Extracted extracted = S21PacketChunkData.func_149269_a(chunk, true, 65535);
+-            j += extracted.field_150282_a.length;
++            layouts[k] = S21PacketChunkData.layoutOf(chunk, true, 65535);
++            total += layouts[k].length;
              this.field_149266_a[k] = chunk.xPosition;
              this.field_149264_b[k] = chunk.zPosition;
-@@ -53,34 +70,36 @@
-             this.field_149262_d[k] = extracted.field_150281_c;
-             this.field_149260_f[k] = extracted.field_150282_a;
+-            this.field_149265_c[k] = extracted.field_150280_b;
+-            this.field_149262_d[k] = extracted.field_150281_c;
+-            this.field_149260_f[k] = extracted.field_150282_a;
++            this.field_149265_c[k] = layouts[k].sectionMask;
++            this.field_149262_d[k] = layouts[k].msbMask;
++            this.chunkDataLengths[k] = layouts[k].length;
          }
 -        this.deflateGate = new Semaphore(1);
 -        maxLen = j;
--    }
--
++
++        this.field_149268_i = new byte[total];
++        int j = 0;
++
++        for (int k = 0; k < i; ++k)
++        {
++            j = S21PacketChunkData.writeChunkData((Chunk)p_i45197_1_.get(k), true, layouts[k], this.field_149268_i, j);
++        }
++        // Crucible end
+     }
+ 
 -    private void deflate()
--    {
++    // Add compression method
++    public void compress()
+     {
 -        byte[] data = new byte[maxLen];
 -        int offset = 0;
 -        for (int x = 0; x < field_149260_f.length; x++)
--        {
--            System.arraycopy(field_149260_f[x], 0, data, offset, field_149260_f[x].length);
--            offset += field_149260_f[x].length;
--        }
-+        /* CraftBukkit start - Moved to compress()
-         Deflater deflater = new Deflater(-1);
- 
--        try
--        {
--            deflater.setInput(data, 0, data.length);
-+        try {
-+            deflater.setInput(buildBuffer, 0, j);
-             deflater.finish();
--            byte[] deflated = new byte[data.length];
--            this.field_149261_g = deflater.deflate(deflated);
--            this.field_149263_e = deflated;
-+            this.buffer = new byte[j];
-+            this.size = deflater.deflate(this.buffer);
-+        } finally {
-+            deflater.end();
-         }
--        finally
-+        */
-+    }
-+
-+    // Add compression method
-+    public void compress()
-+    {
 +        if (this.field_149263_e != null)
          {
--            deflater.end();
+-            System.arraycopy(field_149260_f[x], 0, data, offset, field_149260_f[x].length);
+-            offset += field_149260_f[x].length;
 +            return;
          }
-+
+-        Deflater deflater = new Deflater(-1);
+ 
+-        try
 +        Deflater deflater = localDeflater.get();
 +        deflater.reset();
 +        deflater.setInput(this.field_149268_i);
 +        deflater.finish();
-+        this.field_149263_e = new byte[this.field_149268_i.length + 100];
++        this.field_149263_e = new byte[S21PacketChunkData.deflateBound(this.field_149268_i.length)];
 +        this.field_149261_g = deflater.deflate(this.field_149263_e);
++
++        if (!deflater.finished())
+         {
+-            deflater.setInput(data, 0, data.length);
+-            deflater.finish();
+-            byte[] deflated = new byte[data.length];
+-            this.field_149261_g = deflater.deflate(deflated);
+-            this.field_149263_e = deflated;
++            // deflate() reports a buffer that is too small by writing what fits and returning, so
++            // without this the packet would carry a truncated stream and the client would inflate
++            // it into empty chunks without an error on either side.
++            throw new IllegalStateException("Chunk deflate stopped short: wrote " + this.field_149261_g
++                    + " of a " + this.field_149263_e.length + " byte buffer for "
++                    + this.field_149268_i.length + " input bytes");
+         }
+-        finally
++    }
++
++    // Crucible start
++    // new Deflater accepts -1..9 and throws outside it, so a typo in the config must not become an
++    // exception on the netty thread. -1 is zlib's own default level rather than a value under the
++    // floor, so it passes through: clamping it to NO_COMPRESSION would ship chunks uncompressed.
++    private static int clampCompressionLevel(int level)
++    {
++        if (level == Deflater.DEFAULT_COMPRESSION)
+         {
+-            deflater.end();
++            return level;
+         }
++
++        if (level < Deflater.NO_COMPRESSION)
++        {
++            return Deflater.NO_COMPRESSION;
++        }
++
++        return level > Deflater.BEST_COMPRESSION ? Deflater.BEST_COMPRESSION : level;
      }
-+    // CraftBukkit end
  
++    // Crucible end
++    // CraftBukkit end
++
      public static int func_149258_c()
      {
-@@ -155,16 +174,7 @@
+         return 5;
+@@ -97,6 +175,7 @@
+         this.field_149265_c = new int[short1];
+         this.field_149262_d = new int[short1];
+         this.field_149260_f = new byte[short1][];
++        this.chunkDataLengths = new int[short1];
+ 
+         if (field_149268_i.length < this.field_149261_g)
+         {
+@@ -148,6 +227,7 @@
+             }
+ 
+             this.field_149260_f[j] = new byte[i1];
++            this.chunkDataLengths[j] = i1;
+             System.arraycopy(abyte, i, this.field_149260_f[j], 0, i1);
+             i += i1;
+         }
+@@ -155,16 +235,7 @@
  
      public void writePacketData(PacketBuffer p_148840_1_) throws IOException
      {
@@ -115,3 +222,12 @@
          p_148840_1_.writeShort(this.field_149266_a.length);
          p_148840_1_.writeInt(this.field_149261_g);
          p_148840_1_.writeBoolean(this.field_149267_h);
+@@ -207,7 +278,7 @@
+                 stringbuilder.append(", ");
+             }
+ 
+-            stringbuilder.append(String.format("{x=%d, z=%d, sections=%d, adds=%d, data=%d}", new Object[] {Integer.valueOf(this.field_149266_a[i]), Integer.valueOf(this.field_149264_b[i]), Integer.valueOf(this.field_149265_c[i]), Integer.valueOf(this.field_149262_d[i]), Integer.valueOf(this.field_149260_f[i].length)}));
++            stringbuilder.append(String.format("{x=%d, z=%d, sections=%d, adds=%d, data=%d}", new Object[] {Integer.valueOf(this.field_149266_a[i]), Integer.valueOf(this.field_149264_b[i]), Integer.valueOf(this.field_149265_c[i]), Integer.valueOf(this.field_149262_d[i]), Integer.valueOf(this.chunkDataLengths[i])}));
+         }
+ 
+         return String.format("size=%d, chunks=%d[%s]", new Object[] {Integer.valueOf(this.field_149261_g), Integer.valueOf(this.field_149266_a.length), stringbuilder});

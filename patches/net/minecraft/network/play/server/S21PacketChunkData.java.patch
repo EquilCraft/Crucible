@@ -1,6 +1,24 @@
 --- ../src-base/minecraft/net/minecraft/network/play/server/S21PacketChunkData.java
 +++ ../src-work/minecraft/net/minecraft/network/play/server/S21PacketChunkData.java
-@@ -45,7 +45,7 @@
+@@ -3,6 +3,8 @@
+ import cpw.mods.fml.relauncher.Side;
+ import cpw.mods.fml.relauncher.SideOnly;
+ import java.io.IOException;
++import java.lang.annotation.Annotation;
++import java.lang.reflect.Method;
+ import java.util.concurrent.Semaphore;
+ import java.util.zip.DataFormatException;
+ import java.util.zip.Deflater;
+@@ -15,6 +17,8 @@
+ import net.minecraft.world.chunk.NibbleArray;
+ import net.minecraft.world.chunk.storage.ExtendedBlockStorage;
+ 
++import io.github.crucible.CrucibleModContainer;
++
+ public class S21PacketChunkData extends Packet
+ {
+     private int field_149284_a;
+@@ -45,13 +49,25 @@
  
      private void deflate()
      {
@@ -9,7 +27,64 @@
          try
          {
              deflater.setInput(this.field_149278_f, 0, this.field_149278_f.length);
-@@ -198,8 +198,10 @@
+             deflater.finish();
+-            byte[] deflated = new byte[this.field_149278_f.length];
++            byte[] deflated = new byte[deflateBound(this.field_149278_f.length)]; // Crucible
+             this.field_149285_h = deflater.deflate(deflated);
++
++            // Crucible start - deflate() reports a buffer that is too small by writing what fits
++            // and returning, so without this the packet would carry a truncated stream and the
++            // client would inflate it into an empty chunk without an error on either side.
++            if (!deflater.finished())
++            {
++                throw new IllegalStateException("Chunk deflate stopped short: wrote " + this.field_149285_h
++                        + " of a " + deflated.length + " byte buffer for "
++                        + this.field_149278_f.length + " input bytes");
++            }
++            // Crucible end
++
+             this.field_149281_e = deflated;
+         }
+         finally
+@@ -65,6 +81,15 @@
+         return 196864;
+     }
+ 
++    // Crucible start
++    // zlib's own compressBound. At a low level deflate stores rather than compresses and the output
++    // grows past the input; deflate() would then quietly stop short and ship a truncated stream.
++    static int deflateBound(int length)
++    {
++        return length + (length >> 12) + (length >> 14) + (length >> 25) + 13;
++    }
++    // Crucible end
++
+     public void readPacketData(PacketBuffer p_148837_1_) throws IOException
+     {
+         this.field_149284_a = p_148837_1_.readInt();
+@@ -154,6 +179,21 @@
+ 
+     public static S21PacketChunkData.Extracted func_149269_a(Chunk p_149269_0_, boolean p_149269_1_, int p_149269_2_)
+     {
++        // Crucible start - id-extending mods hook the block copy further down to send their own
++        // block storage, so with one mixed in the chunk goes the old way. Otherwise measure first so
++        // the payload is allocated at its exact size and copied once, straight from the chunk.
++        if (!chunkDataMixedIn())
++        {
++            S21PacketChunkData.ChunkDataLayout layout = layoutOf(p_149269_0_, p_149269_1_, p_149269_2_);
++            S21PacketChunkData.Extracted fast = new S21PacketChunkData.Extracted();
++            fast.field_150280_b = layout.sectionMask;
++            fast.field_150281_c = layout.msbMask;
++            fast.field_150282_a = new byte[layout.length];
++            writeChunkData(p_149269_0_, p_149269_1_, layout, fast.field_150282_a, 0);
++            return fast;
++        }
++        // Crucible end
++
+         int j = 0;
+         ExtendedBlockStorage[] aextendedblockstorage = p_149269_0_.getBlockStorageArray();
+         int k = 0;
+@@ -198,8 +238,10 @@
              if (aextendedblockstorage[l] != null && (!p_149269_1_ || !aextendedblockstorage[l].isEmpty()) && (p_149269_2_ & 1 << l) != 0)
              {
                  nibblearray = aextendedblockstorage[l].getMetadataArray();
@@ -22,7 +97,7 @@
              }
          }
  
-@@ -208,8 +210,10 @@
+@@ -208,8 +250,10 @@
              if (aextendedblockstorage[l] != null && (!p_149269_1_ || !aextendedblockstorage[l].isEmpty()) && (p_149269_2_ & 1 << l) != 0)
              {
                  nibblearray = aextendedblockstorage[l].getBlocklightArray();
@@ -35,7 +110,7 @@
              }
          }
  
-@@ -220,8 +224,10 @@
+@@ -220,8 +264,10 @@
                  if (aextendedblockstorage[l] != null && (!p_149269_1_ || !aextendedblockstorage[l].isEmpty()) && (p_149269_2_ & 1 << l) != 0)
                  {
                      nibblearray = aextendedblockstorage[l].getSkylightArray();
@@ -48,7 +123,7 @@
                  }
              }
          }
-@@ -233,8 +239,10 @@
+@@ -233,8 +279,10 @@
                  if (aextendedblockstorage[l] != null && (!p_149269_1_ || !aextendedblockstorage[l].isEmpty()) && aextendedblockstorage[l].getBlockMSBArray() != null && (p_149269_2_ & 1 << l) != 0)
                  {
                      nibblearray = aextendedblockstorage[l].getBlockMSBArray();
@@ -61,3 +136,213 @@
                  }
              }
          }
+@@ -251,6 +299,194 @@
+         return extracted;
+     }
+ 
++    // Crucible start
++    private static Boolean chunkDataMixedIn;
++
++    /**
++     * Whether a mixin was merged into the chunk packets or the block storage they read. Such a mod
++     * may keep block ids elsewhere or put them on the wire differently, so {@link #layoutOf} and
++     * {@link #writeChunkData} are only safe when this is false. A mod that rewrites those classes
++     * with a plain class transformer leaves no mark and is not detected.
++     */
++    public static boolean chunkDataMixedIn()
++    {
++        if (chunkDataMixedIn == null)
++        {
++            StringBuilder found = new StringBuilder();
++
++            for (Class<?> type : new Class<?>[] {S21PacketChunkData.class, S26PacketMapChunkBulk.class, ExtendedBlockStorage.class})
++            {
++                String mixin = mixinMergedInto(type);
++
++                if (mixin != null)
++                {
++                    found.append(found.length() == 0 ? "" : ", ").append(type.getSimpleName()).append(" <- ").append(mixin);
++                }
++            }
++
++            chunkDataMixedIn = found.length() != 0;
++
++            if (chunkDataMixedIn)
++            {
++                CrucibleModContainer.logger.info("A mod changes how chunk data is stored or sent ({}). "
++                        + "Crucible's single buffer chunk send is disabled to stay compatible, and chunks are sent "
++                        + "through the original code instead. Nothing needs to be done.", found);
++            }
++        }
++
++        return chunkDataMixedIn;
++    }
++
++    /** The first mixin merged into {@code type}, or null when it carries none. */
++    private static String mixinMergedInto(Class<?> type)
++    {
++        try
++        {
++            for (Method method : type.getDeclaredMethods())
++            {
++                for (Annotation annotation : method.getDeclaredAnnotations())
++                {
++                    // matched by simple name so a relocated Mixin library counts too
++                    if (annotation.annotationType().getSimpleName().equals("MixinMerged"))
++                    {
++                        try
++                        {
++                            return String.valueOf(annotation.annotationType().getMethod("mixin").invoke(annotation));
++                        }
++                        catch (ReflectiveOperationException e)
++                        {
++                            return "a mixin that does not name itself";
++                        }
++                    }
++                }
++            }
++
++            return null;
++        }
++        catch (LinkageError e)
++        {
++            // it cannot be shown to be untouched, so it counts as touched
++            return "unknown, the class could not be inspected: " + e;
++        }
++    }
++    // Crucible end
++
++    /**
++     * Sizes the payload {@link #writeChunkData} produces for {@code chunk} without copying any block
++     * data. {@code sendAll} skips empty sections and appends the biome array, as a full chunk send
++     * does; {@code sectionFilter} is the bit mask of the sections to include.
++     */
++    public static S21PacketChunkData.ChunkDataLayout layoutOf(Chunk chunk, boolean sendAll, int sectionFilter)
++    {
++        ExtendedBlockStorage[] sections = chunk.getBlockStorageArray();
++        boolean hasSky = !chunk.worldObj.provider.hasNoSky;
++        S21PacketChunkData.ChunkDataLayout layout = new S21PacketChunkData.ChunkDataLayout();
++        int length = 0;
++
++        for (int l = 0; l < sections.length; ++l)
++        {
++            ExtendedBlockStorage section = sections[l];
++
++            if (section != null && (!sendAll || !section.isEmpty()) && (sectionFilter & 1 << l) != 0)
++            {
++                layout.sectionMask |= 1 << l;
++                length += section.getBlockLSBArray().length;
++                length += section.getMetadataArray().getByteLength();
++                length += section.getBlocklightArray().getByteLength();
++
++                if (hasSky)
++                {
++                    length += section.getSkylightArray().getByteLength();
++                }
++
++                if (section.getBlockMSBArray() != null)
++                {
++                    layout.msbMask |= 1 << l;
++                    length += section.getBlockMSBArray().getByteLength();
++                }
++            }
++        }
++
++        if (sendAll)
++        {
++            length += chunk.getBiomeArray().length;
++        }
++
++        layout.length = length;
++        return layout;
++    }
++
++    /**
++     * Copies the chunk payload described by {@code layout} into {@code dest} from {@code offset} on,
++     * in wire order: block ids, metadata, block light, sky light, extra ids, biomes. Returns the
++     * offset just past the written bytes.
++     */
++    public static int writeChunkData(Chunk chunk, boolean sendAll, S21PacketChunkData.ChunkDataLayout layout, byte[] dest, int offset)
++    {
++        ExtendedBlockStorage[] sections = chunk.getBlockStorageArray();
++        int j = offset;
++
++        if (sendAll)
++        {
++            chunk.sendUpdates = true;
++        }
++
++        for (int l = 0; l < sections.length; ++l)
++        {
++            if ((layout.sectionMask & 1 << l) != 0)
++            {
++                byte[] lsb = sections[l].getBlockLSBArray();
++                System.arraycopy(lsb, 0, dest, j, lsb.length);
++                j += lsb.length;
++            }
++        }
++
++        for (int l = 0; l < sections.length; ++l)
++        {
++            if ((layout.sectionMask & 1 << l) != 0)
++            {
++                j = sections[l].getMetadataArray().copyToByteArray(dest, j);
++            }
++        }
++
++        for (int l = 0; l < sections.length; ++l)
++        {
++            if ((layout.sectionMask & 1 << l) != 0)
++            {
++                j = sections[l].getBlocklightArray().copyToByteArray(dest, j);
++            }
++        }
++
++        if (!chunk.worldObj.provider.hasNoSky)
++        {
++            for (int l = 0; l < sections.length; ++l)
++            {
++                if ((layout.sectionMask & 1 << l) != 0)
++                {
++                    j = sections[l].getSkylightArray().copyToByteArray(dest, j);
++                }
++            }
++        }
++
++        for (int l = 0; l < sections.length; ++l)
++        {
++            if ((layout.msbMask & 1 << l) != 0)
++            {
++                j = sections[l].getBlockMSBArray().copyToByteArray(dest, j);
++            }
++        }
++
++        if (sendAll)
++        {
++            byte[] biomes = chunk.getBiomeArray();
++            System.arraycopy(biomes, 0, dest, j, biomes.length);
++            j += biomes.length;
++        }
++
++        return j;
++    }
++    // Crucible end
++
+     public void processPacket(INetHandler p_148833_1_)
+     {
+         this.processPacket((INetHandlerPlayClient)p_148833_1_);
+@@ -286,6 +522,14 @@
+         return this.field_149279_g;
+     }
+ 
++    /** Section masks and payload length of one chunk, as {@link #layoutOf} measures them. */
++    public static class ChunkDataLayout
++    {
++        public int sectionMask;
++        public int msbMask;
++        public int length;
++    }
++
+     public static class Extracted
+         {
+             public byte[] field_150282_a;
