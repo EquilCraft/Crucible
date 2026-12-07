@@ -3,7 +3,6 @@ import org.gradle.api.tasks.bundling.Zip
 import org.gradle.api.publish.maven.MavenPublication
 import io.github.cruciblemc.forgegradle.tasks.DelayedJar
 import org.gradle.api.artifacts.ModuleVersionIdentifier
-import java.io.ByteArrayOutputStream
 
 plugins {
     base
@@ -84,7 +83,7 @@ version = if (gitInfo("branch") != "master") {
     "${extra["mcVersion"]}-$crucibleVersion"
 }
 
-val libraries by configurations.creating {
+val libraries = configurations.create("libraries") {
     isCanBeConsumed = false; isCanBeResolved = true;
 }
 
@@ -252,7 +251,7 @@ publishing {
     repositories {
         maven {
             name = "filesystem"
-            url = uri("${buildDir}/repo")
+            url = uri(layout.buildDirectory.dir("repo"))
         }
     }
 }
@@ -279,14 +278,10 @@ fun gitInfo(key: String): String {
     return cache[key] as String
 }
 
-fun runGit(vararg args: String): String {
-    val stdout = ByteArrayOutputStream()
-    project.exec {
-        commandLine("git", *args)
-        standardOutput = stdout
-    }
-    return stdout.toString().trim()
-}
+// Project.exec is gone in Gradle 9; providers.exec runs the command the same way and fails the
+// build on a non-zero exit, as before.
+fun runGit(vararg args: String): String =
+    providers.exec { commandLine("git", *args) }.standardOutput.asText.get().trim()
 
 fun isDeferred(id: ModuleVersionIdentifier): Boolean =
     deferredLibraries.containsKey("${id.group}:${id.name}")

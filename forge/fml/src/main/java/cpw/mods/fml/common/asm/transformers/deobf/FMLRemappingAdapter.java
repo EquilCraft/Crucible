@@ -15,6 +15,7 @@ package cpw.mods.fml.common.asm.transformers.deobf;
 import org.objectweb.asm.ClassVisitor;
 import org.objectweb.asm.MethodVisitor;
 import org.objectweb.asm.Opcodes;
+import org.objectweb.asm.RecordComponentVisitor;
 import org.objectweb.asm.commons.Remapper;
 import org.objectweb.asm.commons.RemappingClassAdapter;
 import org.objectweb.asm.commons.RemappingMethodAdapter;
@@ -22,7 +23,10 @@ import org.objectweb.asm.commons.RemappingMethodAdapter;
 public class FMLRemappingAdapter extends RemappingClassAdapter {
     public FMLRemappingAdapter(ClassVisitor cv)
     {
-        super(cv, FMLDeobfuscatingRemapper.INSTANCE);
+        // RemappingClassAdapter defaults to the ASM6 API, which throws on the NestHost/NestMembers attributes
+        // every Java 11+ class with inner classes carries. ASM9 accepts them, and the overrides below remap the
+        // class names they hold, which RemappingClassAdapter predates and would otherwise leave obfuscated.
+        super(Opcodes.ASM9, cv, FMLDeobfuscatingRemapper.INSTANCE);
     }
 
     @Override
@@ -34,6 +38,30 @@ public class FMLRemappingAdapter extends RemappingClassAdapter {
         }
         FMLDeobfuscatingRemapper.INSTANCE.mergeSuperMaps(name, superName, interfaces);
         super.visit(version, access, name, signature, superName, interfaces);
+    }
+
+    @Override
+    public void visitNestHost(String nestHost)
+    {
+        super.visitNestHost(remapper.mapType(nestHost));
+    }
+
+    @Override
+    public void visitNestMember(String nestMember)
+    {
+        super.visitNestMember(remapper.mapType(nestMember));
+    }
+
+    @Override
+    public void visitPermittedSubclass(String permittedSubclass)
+    {
+        super.visitPermittedSubclass(remapper.mapType(permittedSubclass));
+    }
+
+    @Override
+    public RecordComponentVisitor visitRecordComponent(String name, String descriptor, String signature)
+    {
+        return super.visitRecordComponent(name, remapper.mapDesc(descriptor), remapper.mapSignature(signature, true));
     }
 
     @Override

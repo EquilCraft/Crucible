@@ -1,4 +1,15 @@
+plugins {
+    // The eclipse projects compile with a Java 25 toolchain; this lets Gradle download one when the machine
+    // running the build has none (Gradle itself only needs Java 17+, so JitPack's openjdk17 can still drive it).
+    id 'org.gradle.toolchains.foojay-resolver-convention' version '1.0.0'
+}
+
 rootProject.name = 'Crucible'
+
+// setupCrucible generates these projects, so on a fresh clone (or after `clean`) their directories do
+// not exist yet. Gradle 9 refuses to include a project without an existing directory, so create them
+// up front: an empty one configures as an empty project, which is what earlier Gradle versions did.
+['eclipse/cauldron', 'eclipse/Clean'].each { new File(settingsDir, it).mkdirs() }
 
 include ':eclipse:cauldron'
 include ':eclipse:Clean'

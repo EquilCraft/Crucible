@@ -40,29 +40,20 @@ dependencies {
 
     implementation("com.github.tony19:named-regexp:0.2.3")
 
-    // Java 9+ syntax
-    annotationProcessor("com.github.bsideup.jabel:jabel-javac-plugin:0.4.2")
-    compileOnly("com.github.bsideup.jabel:jabel-javac-plugin:0.4.2")
-
-    // Lombok
-    compileOnly("org.projectlombok:lombok:1.18.26")
-    annotationProcessor("org.projectlombok:lombok:1.18.26")
+    // Lombok (1.18.40+ is needed to run inside a JDK 25 javac)
+    compileOnly("org.projectlombok:lombok:1.18.48")
+    annotationProcessor("org.projectlombok:lombok:1.18.48")
 }
 
 tasks.test {
     useJUnitPlatform()
 }
 
-tasks.named("compileJava").configure {
-    this as JavaCompile
-    sourceCompatibility = "17" // for the IDE support
-    options.release.set(8)
-
-    javaCompiler.set(
-            javaToolchains.compilerFor {
-                languageVersion.set(JavaLanguageVersion.of(17))
-            }
-    )
+// Gradle 9 itself only runs on Java 17+, so the plugin can target 17 directly: compile it with
+// whatever JDK runs the build (17 to 25) instead of pinning a separate toolchain.
+tasks.withType<JavaCompile>().configureEach {
+    options.release.set(17)
+    options.encoding = "UTF-8"
 }
 
 gradlePlugin {

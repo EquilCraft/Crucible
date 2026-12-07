@@ -63,7 +63,7 @@ public class ObfuscateTask extends DefaultTask {
 
     DefaultTask compileTask = (DefaultTask) childProj.getTasks().getByName("compileJava");
 
-    File inJar = new File(childProj.getBuildDir(), "libs" + File.separator + "cauldron.jar");
+    File inJar = new File(childProj.getLayout().getBuildDirectory().get().getAsFile(), "libs" + File.separator + "cauldron.jar");
 
     File srg = getSrg();
 

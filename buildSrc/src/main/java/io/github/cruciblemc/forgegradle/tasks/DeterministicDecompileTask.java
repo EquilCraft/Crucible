@@ -22,11 +22,12 @@ import net.minecraftforge.gradle.patching.ContextualPatch.HunkReport;
 import net.minecraftforge.gradle.patching.ContextualPatch.PatchReport;
 import net.minecraftforge.gradle.patching.ContextualPatch.PatchStatus;
 import net.minecraftforge.gradle.tasks.abstractutil.CachedTask;
-import org.gradle.api.Action;
 import org.gradle.api.file.FileCollection;
 import org.gradle.api.logging.LogLevel;
 import org.gradle.api.tasks.*;
-import org.gradle.process.JavaExecSpec;
+import org.gradle.process.ExecOperations;
+
+import javax.inject.Inject;
 
 import java.io.*;
 import java.nio.charset.Charset;
@@ -42,7 +43,7 @@ import java.util.zip.ZipOutputStream;
 
 import static net.minecraftforge.gradle.common.Constants.EXT_NAME_MC;
 
-public class DeterministicDecompileTask extends CachedTask {
+public abstract class DeterministicDecompileTask extends CachedTask {
   private static final Pattern BEFORE = Pattern.compile("(?m)((case|default).+(?:\\r\\n|\\r|\\n))(?:\\r\\n|\\r|\\n)");
   private static final Pattern AFTER = Pattern.compile("(?m)(?:\\r\\n|\\r|\\n)((?:\\r\\n|\\r|\\n)[ \\t]+(case|default))");
   @InputFile
@@ -157,34 +158,30 @@ public class DeterministicDecompileTask extends CachedTask {
   }
 
   private void decompile(final File inJar, final File outJar, final File fernFlower) {
-    this.getProject().javaexec(new Action<JavaExecSpec>() {
-      private static final long serialVersionUID = 4608694547855396167L;
+    // Project.javaexec is gone in Gradle 9; ExecOperations is its replacement.
+    getExecOperations().javaexec(exec -> {
+      exec.args(
+              "-din=1",
+              "-rbr=0",
+              "-dgs=1",
+              "-asc=1",
+              "-log=ERROR",
+              inJar.getAbsolutePath(),
+              outJar.getAbsolutePath()
+      );
 
-      @Override
-      public void execute(JavaExecSpec exec) {
+      // The main class of the embedded forgeflower.jar, run from that jar alone, like `java -jar` would.
+      exec.getMainClass().set("org.jetbrains.java.decompiler.main.decompiler.ConsoleDecompiler");
+      exec.classpath(fernFlower);
+      exec.setWorkingDir(fernFlower.getParentFile());
+      exec.setStandardOutput(DevConstants.getTaskLogStream(getProject(), getName() + ".log"));
 
-        exec.args(
-                fernFlower.getAbsolutePath(),
-                "-din=1",
-                "-rbr=0",
-                "-dgs=1",
-                "-asc=1",
-                "-log=ERROR",
-                inJar.getAbsolutePath(),
-                outJar.getAbsolutePath()
-        );
-
-        exec.getMainClass().set("-jar");
-        //exec.jvmArgs("-Dfile.encoding=" + Charset.defaultCharset());
-        exec.setWorkingDir(fernFlower.getParentFile());
-
-        exec.classpath(Constants.getClassPath());
-        exec.setStandardOutput(DevConstants.getTaskLogStream(DeterministicDecompileTask.this.getProject(), DeterministicDecompileTask.this.getName() + ".log"));
-
-        exec.setMaxHeapSize("512M");
-      }
+      exec.setMaxHeapSize("512M");
     });
   }
+
+  @Inject
+  protected abstract ExecOperations getExecOperations();
 
   private void readJarAndFix(final File jar) throws IOException {
     // begin reading jar

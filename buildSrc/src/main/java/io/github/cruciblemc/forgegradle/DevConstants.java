@@ -162,7 +162,7 @@ public final class DevConstants {
   };
 
   public static PrintStream getTaskLogStream(Project project, String name) {
-    return getTaskLogStream(project.getBuildDir(), name);
+    return getTaskLogStream(project.getLayout().getBuildDirectory().get().getAsFile(), name);
   }
 
   public static PrintStream getTaskLogStream(File buildDir, String name) {

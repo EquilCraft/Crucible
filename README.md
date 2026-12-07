@@ -17,12 +17,12 @@ Advantages over Thermos:
 + Performance improvements
 + Updated libraries for newer plugin support
 * Implemented TimingsV2
-* Java 8–21 supported (using an integrated version of [lwjgl3ify](https://github.com/GTNewHorizons/lwjgl3ify))
+* Runs on Java 25 and is compiled to Java 25 bytecode (using an integrated version of [lwjgl3ify](https://github.com/GTNewHorizons/lwjgl3ify))
 + Backported Bukkit APIs (With some APIs requiring the companion mod [NecroTempus](https://github.com/CrucibleMC/NecroTempus))
 + You can see more changes in the [releases](https://github.com/CrucibleMC/Crucible/releases) changelog.
 
 ## Build Requirements
-* Java 8 JDK
+* JDK 25 (Gradle 9 itself runs on JDK 17+ and downloads a JDK 25 for compiling if none is installed)
 * `JAVA_HOME` defined on your OS
 
 ## Setup the Workspace

@@ -28,10 +28,19 @@ public class GenDevProjectsTask extends DefaultTask {
           apply plugin: 'eclipse'
                   
           java {
-            sourceCompatibility = JavaVersion.VERSION_1_8
-            targetCompatibility = JavaVersion.VERSION_1_8
+            toolchain {
+              languageVersion = JavaLanguageVersion.of(25)
+            }
           }
-                      
+
+          tasks.withType(JavaCompile).configureEach {
+            options.encoding = 'UTF-8'
+            // Coremods find their injection points by matching instruction sequences in Minecraft's methods,
+            // written against javac 8 output. Keep string concatenation as StringBuilder chains instead of the
+            // invokedynamic calls javac 9+ emits, or those patterns stop matching (NEI's NBTTagCompound patch).
+            options.compilerArgs.add('-XDstringConcat=inline')
+          }
+
           repositories {
             mavenCentral()
           %s

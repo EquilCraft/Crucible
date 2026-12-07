@@ -2,6 +2,8 @@ package io.github.cruciblemc.forgegradle;
 
 import com.google.common.base.Throwables;
 import groovy.lang.Closure;
+import io.github.cruciblemc.forgegradle.tasks.ModernEtagDownloadTask;
+import io.github.cruciblemc.forgegradle.tasks.ModernMergeJarsTask;
 import io.github.cruciblemc.forgegradle.tasks.dev.ObfuscateTask;
 import net.minecraftforge.gradle.common.BasePlugin;
 import net.minecraftforge.gradle.common.Constants;
@@ -11,11 +13,12 @@ import net.minecraftforge.gradle.json.version.AssetIndex;
 import net.minecraftforge.gradle.json.version.Library;
 import net.minecraftforge.gradle.tasks.CopyAssetsTask;
 import net.minecraftforge.gradle.tasks.GenSrgTask;
-import net.minecraftforge.gradle.tasks.MergeJarsTask;
 import net.minecraftforge.gradle.tasks.abstractutil.DownloadTask;
+import net.minecraftforge.gradle.tasks.abstractutil.EtagDownloadTask;
 import net.minecraftforge.gradle.tasks.abstractutil.ExtractTask;
 import net.minecraftforge.gradle.tasks.dev.CompressLZMA;
 import org.gradle.api.Project;
+import org.gradle.api.Task;
 import org.gradle.api.tasks.Copy;
 
 import java.io.File;
@@ -44,7 +47,7 @@ public class DevBasePlugin extends BasePlugin<DevExtension> {
       compressDeobfData.dependsOn("genSrgs");
     }
 
-    MergeJarsTask mergeJars = makeTask("mergeJars", MergeJarsTask.class);
+    ModernMergeJarsTask mergeJars = makeTask("mergeJars", ModernMergeJarsTask.class);
     {
       mergeJars.setClient(delayedFile(Constants.JAR_CLIENT_FRESH));
       mergeJars.setServer(delayedFile(Constants.JAR_SERVER_FRESH));
@@ -77,6 +80,19 @@ public class DevBasePlugin extends BasePlugin<DevExtension> {
       genSrgs.setMcpExc(delayedFile(DevConstants.MCP_EXC));
       genSrgs.dependsOn("extractMcpData");
     }
+  }
+
+  /**
+   * ForgeGradle creates its own tasks through this method too, so it is where the task types that
+   * Gradle 9 no longer accepts get swapped for their fixed subclasses.
+   */
+  @Override
+  @SuppressWarnings("unchecked")
+  public <T extends Task> T makeTask(String name, Class<T> type) {
+    if (type == EtagDownloadTask.class) {
+      type = (Class<T>) ModernEtagDownloadTask.class;
+    }
+    return super.makeTask(name, type);
   }
 
   @Override
